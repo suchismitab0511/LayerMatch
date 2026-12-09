@@ -1,5 +1,5 @@
 import numpy as np
-from scorer.embedder import get_embedding
+from scorer.embedder import get_embedding, get_embeddings
 from config import SCORING_WEIGHTS
 
 SKILL_MATCH_THRESHOLD = 0.55
@@ -9,15 +9,40 @@ def cosine_similarity(a, b):
     return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))
 
 
-def calculate_semantic_score(jd_text, resume_text):
-    jd_embedding = get_embedding(jd_text)
-    resume_embedding = get_embedding(resume_text)
+def calculate_semantic_score(jd_data, jd_text, resume_text):
+    """Chunk-level semantic match (RAG path without a prebuilt index).
 
-    if jd_embedding is None or resume_embedding is None:
+    Old behaviour embedded the whole JD and whole resume as single strings, but
+    MiniLM truncates at 256 tokens, so only the first ~180 words of each were
+    compared. Now every JD requirement is matched to its best resume chunk and
+    the per-requirement scores are averaged (weighted by requirement type).
+    """
+    from rag.chunker import chunk_resume, embedding_text, build_jd_queries
+
+    queries = build_jd_queries(jd_data, jd_text)
+    chunks = chunk_resume(resume_text)
+    if not queries or not chunks:
         return 0.0
 
-    score = cosine_similarity(jd_embedding, resume_embedding)
-    return float(max(0.0, min(1.0, score)))
+    query_vecs = get_embeddings([q["text"] for q in queries])
+    chunk_vecs = get_embeddings([embedding_text(c) for c in chunks])
+    best = np.clip((query_vecs @ chunk_vecs.T).max(axis=1), 0.0, 1.0)
+    weights = np.array([q["weight"] for q in queries], dtype="float32")
+    return float(np.dot(best, weights) / weights.sum())
+
+
+def candidate_skill_pool(candidate_data):
+    """Listed skills plus technologies mentioned under projects (deduplicated)."""
+    pool = list(candidate_data.get("skills", []) or [])
+    for project in candidate_data.get("projects", []) or []:
+        pool.extend(project.get("technologies", []) or [])
+    seen, unique = set(), []
+    for skill in pool:
+        key = str(skill).strip().lower()
+        if key and key not in seen:
+            seen.add(key)
+            unique.append(str(skill).strip())
+    return unique
 
 
 def calculate_skill_score(jd_skills, candidate_skills):
@@ -26,8 +51,8 @@ def calculate_skill_score(jd_skills, candidate_skills):
     if not candidate_skills:
         return 0.0, []  
 
-    jd_embeddings = [get_embedding(skill) for skill in jd_skills]
-    candidate_embeddings = [get_embedding(skill) for skill in candidate_skills]
+    jd_embeddings = get_embeddings(list(jd_skills))
+    candidate_embeddings = get_embeddings(list(candidate_skills))
 
     matched_count = 0
     matched_skills = []
@@ -88,12 +113,17 @@ def calculate_education_score(jd_education_requirement, candidate_education_list
     return float(max(0.0, min(1.0, best_score)))
 
 
-def calculate_final_score(jd_data, candidate_data, jd_full_text, resume_full_text):
-    semantic_score = calculate_semantic_score(jd_full_text, resume_full_text)
+def calculate_final_score(jd_data, candidate_data, jd_full_text, resume_full_text, evidence=None):
+    """evidence: output of rag.retriever.gather_evidence. When given, its chunk-level
+    semantic score is reused; otherwise it is computed on the fly from the resume text."""
+    if evidence is not None:
+        semantic_score = float(evidence["semantic_score"])
+    else:
+        semantic_score = calculate_semantic_score(jd_data, jd_full_text, resume_full_text)
 
     skill_score, matched_skills = calculate_skill_score(
         jd_data.get("required_skills", []),
-        candidate_data.get("skills", [])
+        candidate_skill_pool(candidate_data)
     )
 
     experience_score = calculate_experience_score(

@@ -5,3 +5,8 @@ __pycache__/
 output/
 data/resumes/*
 !data/resumes/.gitkeep
+# Local Claude Code project notes
+CLAUDE.md
+
+# RAG vector index cache (rebuilt automatically)
+index/

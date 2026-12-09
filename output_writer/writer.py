@@ -4,7 +4,7 @@ import os
 from datetime import datetime
 
 
-def save_results(ranked_candidates, jd_data, output_dir="output"):
+def save_results(ranked_candidates, jd_data, output_dir="output", retrieval_info=None):
     os.makedirs(output_dir, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
@@ -12,6 +12,7 @@ def save_results(ranked_candidates, jd_data, output_dir="output"):
         "job_title": jd_data.get("job_title", "Unknown"),
         "generated_at": timestamp,
         "total_candidates": len(ranked_candidates),
+        "retrieval": retrieval_info or {},
         "ranked_candidates": []
     }
 
@@ -21,6 +22,7 @@ def save_results(ranked_candidates, jd_data, output_dir="output"):
             "name": candidate["name"],
             "filename": candidate["filename"],
             "final_score": candidate["scores"]["final_score"],
+            "retrieval_score": candidate.get("retrieval_score"),
             "score_breakdown": {
                 "semantic": candidate["scores"]["semantic_score"],
                 "skills": candidate["scores"]["skill_score"],
@@ -29,6 +31,15 @@ def save_results(ranked_candidates, jd_data, output_dir="output"):
             },
             "matched_skills": candidate["scores"]["matched_skills"],
             "explanation": candidate.get("explanation", ""),
+            "evidence": [
+                {
+                    "requirement": r["requirement"],
+                    "type": r["type"],
+                    "best_similarity": r["best_similarity"],
+                    "top_passage": r["passages"][0] if r["passages"] else None,
+                }
+                for r in (candidate.get("evidence") or {}).get("requirements", [])
+            ],
         })
 
     json_path = os.path.join(output_dir, f"ranked_candidates_{timestamp}.json")

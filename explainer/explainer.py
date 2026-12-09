@@ -1,5 +1,5 @@
 from groq import Groq
-import json
+import time
 from config import GROQ_API_KEY
 
 client = Groq(api_key=GROQ_API_KEY)
@@ -41,11 +41,37 @@ Skills candidate is MISSING from job requirements:
 Candidate Work History:
 {work_history}
 
+Evidence retrieved from the candidate's resume (best-matching passages per job requirement,
+with similarity 0-1; low similarity means weak or no evidence):
+{evidence}
+
+GROUNDING RULES:
+- Base strengths only on the evidence passages and work history above. Quote or name
+  concrete projects, technologies, or roles from the passages where possible.
+- Do not claim experience that does not appear in the evidence or work history.
+- If a requirement's evidence is weak, treat it as a gap or as unverified.
+
 Write the explanation now:
 """
 
+EVIDENCE_PASSAGE_CHARS = 300
 
-def explain_candidate(candidate, jd_data):
+
+def format_evidence(evidence):
+    if not evidence or not evidence.get("requirements"):
+        return "  No retrieved evidence available"
+    lines = []
+    for req in evidence["requirements"]:
+        lines.append(f"- [{req['type']}] {req['requirement']} (best match: {req['best_similarity']})")
+        for p in req["passages"][:1]:
+            text = p["text"]
+            if len(text) > EVIDENCE_PASSAGE_CHARS:
+                text = text[:EVIDENCE_PASSAGE_CHARS].rsplit(" ", 1)[0] + "..."
+            lines.append(f"    ({p['section']}) \"{text}\"")
+    return "\n".join(lines)
+
+
+def explain_candidate(candidate, jd_data, retries=3):
     scores = candidate["scores"]
     candidate_data = candidate["candidate_data"]
 
@@ -81,12 +107,24 @@ def explain_candidate(candidate, jd_data):
         matched_skills=matched_skills_text,
         missing_skills=missing_skills_text,
         work_history=work_history_text,
+        evidence=format_evidence(candidate.get("evidence")),
     )
 
-    response = client.chat.completions.create(
-        model="llama-3.3-70b-versatile",
-        messages=[{"role": "user", "content": prompt}],
-        temperature=0.3,
-    )
+    for attempt in range(retries):
+        try:
+            response = client.chat.completions.create(
+                model="llama-3.3-70b-versatile",
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.3,
+            )
+            return response.choices[0].message.content.strip()
+        except Exception as e:
+            if "rate_limit" in str(e).lower() or "429" in str(e):
+                wait_time = 10 * (attempt + 1)
+                print(f"  Rate limited. Waiting {wait_time}s before retry...")
+                time.sleep(wait_time)
+            else:
+                print(f"  Explanation failed: {e}")
+                return "Explanation unavailable (LLM call failed)."
 
-    return response.choices[0].message.content.strip()
+    return "Explanation unavailable (rate limit retries exhausted)."
