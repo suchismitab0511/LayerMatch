@@ -1,16 +1,20 @@
 import json
 import csv
+import io
 import os
 from datetime import datetime
 
+CSV_HEADER = [
+    "Rank", "Name", "File", "Final Score",
+    "Semantic", "Skills", "Experience", "Education", "Explanation"
+]
 
-def save_results(ranked_candidates, jd_data, output_dir="output", retrieval_info=None):
-    os.makedirs(output_dir, exist_ok=True)
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
+def build_output(ranked_candidates, jd_data, retrieval_info=None, timestamp=None):
+    """Serializable results dict shared by file export and UI downloads."""
     output = {
         "job_title": jd_data.get("job_title", "Unknown"),
-        "generated_at": timestamp,
+        "generated_at": timestamp or datetime.now().strftime("%Y%m%d_%H%M%S"),
         "total_candidates": len(ranked_candidates),
         "retrieval": retrieval_info or {},
         "ranked_candidates": []
@@ -41,31 +45,49 @@ def save_results(ranked_candidates, jd_data, output_dir="output", retrieval_info
                 for r in (candidate.get("evidence") or {}).get("requirements", [])
             ],
         })
+    return output
+
+
+def _write_csv(output, f):
+    writer = csv.writer(f)
+    writer.writerow(CSV_HEADER)
+    for candidate in output["ranked_candidates"]:
+        writer.writerow([
+            candidate["rank"],
+            candidate["name"],
+            candidate["filename"],
+            candidate["final_score"],
+            candidate["score_breakdown"]["semantic"],
+            candidate["score_breakdown"]["skills"],
+            candidate["score_breakdown"]["experience"],
+            candidate["score_breakdown"]["education"],
+            candidate["explanation"]
+        ])
+
+
+def to_json_string(output):
+    return json.dumps(output, indent=2)
+
+
+def to_csv_string(output):
+    buf = io.StringIO()
+    _write_csv(output, buf)
+    return buf.getvalue()
+
+
+def save_results(ranked_candidates, jd_data, output_dir="output", retrieval_info=None):
+    os.makedirs(output_dir, exist_ok=True)
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    output = build_output(ranked_candidates, jd_data, retrieval_info, timestamp)
 
     json_path = os.path.join(output_dir, f"ranked_candidates_{timestamp}.json")
     with open(json_path, "w", encoding="utf-8") as f:
-        json.dump(output, f, indent=2)
+        f.write(to_json_string(output))
     print(f"  JSON saved: {json_path}")
 
     csv_path = os.path.join(output_dir, f"ranked_candidates_{timestamp}.csv")
     with open(csv_path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
-        writer.writerow([
-            "Rank", "Name", "File", "Final Score",
-            "Semantic", "Skills", "Experience", "Education", "Explanation"
-        ])
-        for candidate in output["ranked_candidates"]:
-            writer.writerow([
-                candidate["rank"],
-                candidate["name"],
-                candidate["filename"],
-                candidate["final_score"],
-                candidate["score_breakdown"]["semantic"],
-                candidate["score_breakdown"]["skills"],
-                candidate["score_breakdown"]["experience"],
-                candidate["score_breakdown"]["education"],
-                candidate["explanation"]
-            ])
+        _write_csv(output, f)
     print(f"  CSV saved: {csv_path}")
 
     return json_path, csv_path

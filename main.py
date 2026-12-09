@@ -1,14 +1,7 @@
 import os
 from parser.resume_parser import parse_all_resumes
-from extractor.jd_extractor import extract_jd_structure
-from extractor.candidate_extractor import extract_candidate_structure
-from scorer.scorer import calculate_final_score
-from ranker.ranker import rank_candidates
-from explainer.explainer import explain_candidate
 from output_writer.writer import save_results
-from rag.chunker import build_jd_queries
-from rag.vector_store import ResumeVectorStore
-from rag.retriever import embed_queries, shortlist_candidates, gather_evidence
+from pipeline import run_pipeline, PipelineError, TOTAL_STEPS
 from config import RESUME_DIR, JD_FILE, RAG_TOP_K
 
 def validate_inputs():
@@ -36,6 +29,10 @@ def validate_inputs():
     print(f"  Found {len(resume_files)} resume(s)\n")
 
 
+def cli_progress(step, message, fraction=None):
+    print(f"[{step}/{TOTAL_STEPS}] {message}")
+
+
 def main():
     print("\n" + "="*60)
     print("   LAYERMATCH — AI Candidate Ranking Engine (RAG)")
@@ -44,70 +41,28 @@ def main():
     print("Validating inputs...")
     validate_inputs()
 
-    print("[1/7] Reading job description...")
     with open(JD_FILE, "r", encoding="utf-8") as f:
         jd_text = f.read()
-    jd_data = extract_jd_structure(jd_text)
-    if not jd_data:
-        print("ERROR — Could not extract job description structure.")
-        exit(1)
-    print(f"      Job Title: {jd_data.get('job_title', 'Unknown')}")
-    print(f"      Required Skills: {len(jd_data.get('required_skills', []))}\n")
 
-    print("[2/7] Parsing resumes...")
+    print("Parsing resumes...")
     resumes = parse_all_resumes(RESUME_DIR)
-    valid_resumes = {k: v for k, v in resumes.items() if v.strip()}
     print()
 
-    print("[3/7] Building / loading resume vector index...")
-    store = ResumeVectorStore.build_or_load(valid_resumes)
-    queries = build_jd_queries(jd_data, jd_text)
-    query_vectors = embed_queries(queries)
-    print(f"      JD split into {len(queries)} requirement queries\n")
+    try:
+        ranked, jd_data, retrieval_info = run_pipeline(
+            jd_text, resumes, top_k=RAG_TOP_K, progress=cli_progress
+        )
+    except PipelineError as e:
+        print(f"\nERROR — {e}")
+        exit(1)
 
-    print(f"[4/7] Retrieving shortlist (top {RAG_TOP_K})...")
-    shortlist = shortlist_candidates(store, queries, query_vectors, top_k=RAG_TOP_K)
-    print(f"      {len(shortlist)} of {len(valid_resumes)} candidates shortlisted\n")
+    print(f"\n  Job Title: {jd_data.get('job_title', 'Unknown')}")
+    print(f"  Shortlisted {retrieval_info['shortlisted']} of {retrieval_info['pool_size']} candidates")
+    if retrieval_info["extraction_failed"]:
+        print(f"  Skipped (extraction failed): {', '.join(retrieval_info['extraction_failed'])}")
 
-    print("[5/7] Extracting candidate profiles + scoring shortlist...")
-    scored_candidates = []
-    for filename, retrieval_score in shortlist:
-        print(f"      Processing: {filename}")
-        resume_text = valid_resumes[filename]
-        candidate_data = extract_candidate_structure(resume_text)
-        if not candidate_data:
-            print(f"      Skipping {filename}: extraction failed")
-            continue
-        evidence = gather_evidence(store, filename, queries, query_vectors)
-        scores = calculate_final_score(jd_data, candidate_data, jd_text, resume_text, evidence=evidence)
-        scored_candidates.append({
-            "filename": filename,
-            "name": candidate_data.get("name", "Unknown"),
-            "scores": scores,
-            "candidate_data": candidate_data,
-            "retrieval_score": round(retrieval_score, 4),
-            "evidence": evidence,
-        })
-    print()
-
-    print("[6/7] Ranking candidates...")
-    ranked = rank_candidates(scored_candidates)
-    print()
-
-    print("[7/7] Generating grounded explanations...")
-    for candidate in ranked:
-        print(f"      Explaining: {candidate['name']}")
-        candidate["explanation"] = explain_candidate(candidate, jd_data)
-    print()
-
-    print("Saving results...")
-    json_path, csv_path = save_results(ranked, jd_data, retrieval_info={
-        "pool_size": len(valid_resumes),
-        "shortlisted": len(shortlist),
-        "top_k": RAG_TOP_K,
-        "chunks_indexed": len(store),
-        "jd_queries": len(queries),
-    })
+    print("\nSaving results...")
+    save_results(ranked, jd_data, retrieval_info=retrieval_info)
 
     print("\n" + "="*60)
     print("   RANKING COMPLETE")

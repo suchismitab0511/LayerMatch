@@ -27,6 +27,25 @@ def extract_from_docx(file_path):
     return text.strip()
 
 
+def extract_from_upload(filename, data):
+    """Parse an in-memory resume (e.g. a Streamlit upload). data: bytes."""
+    import io
+    stream = io.BytesIO(data)
+    lower = filename.lower()
+    try:
+        if lower.endswith(".pdf"):
+            with pdfplumber.open(stream) as pdf:
+                text = "\n".join(p.extract_text() or "" for p in pdf.pages)
+        elif lower.endswith(".docx"):
+            text = "\n".join(p.text for p in docx.Document(stream).paragraphs if p.text)
+        else:
+            return ""
+    except Exception as e:
+        print(f"  Could not read {filename}: {e}")
+        return ""
+    return text.strip()
+
+
 def parse_all_resumes(resume_dir):
     resumes = {}
 

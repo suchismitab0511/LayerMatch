@@ -113,9 +113,19 @@ def calculate_education_score(jd_education_requirement, candidate_education_list
     return float(max(0.0, min(1.0, best_score)))
 
 
-def calculate_final_score(jd_data, candidate_data, jd_full_text, resume_full_text, evidence=None):
+def _normalise_weights(weights):
+    merged = {**SCORING_WEIGHTS, **weights}
+    total = sum(max(0.0, float(v)) for v in merged.values())
+    if total <= 0:
+        return dict(SCORING_WEIGHTS)
+    return {k: max(0.0, float(v)) / total for k, v in merged.items()}
+
+
+def calculate_final_score(jd_data, candidate_data, jd_full_text, resume_full_text, evidence=None, weights=None):
     """evidence: output of rag.retriever.gather_evidence. When given, its chunk-level
-    semantic score is reused; otherwise it is computed on the fly from the resume text."""
+    semantic score is reused; otherwise it is computed on the fly from the resume text.
+    weights: optional dict overriding config.SCORING_WEIGHTS (normalised to sum to 1)."""
+    weights = _normalise_weights(weights or SCORING_WEIGHTS)
     if evidence is not None:
         semantic_score = float(evidence["semantic_score"])
     else:
@@ -140,11 +150,11 @@ def calculate_final_score(jd_data, candidate_data, jd_full_text, resume_full_tex
     recency_score = 0.7  # placeholder, will be replaced with real recency logic later
 
     final_score = (
-        semantic_score * SCORING_WEIGHTS["semantic"] +
-        skill_score * SCORING_WEIGHTS["skills"] +
-        experience_score * SCORING_WEIGHTS["experience"] +
-        education_score * SCORING_WEIGHTS["education"] +
-        recency_score * SCORING_WEIGHTS["recency"]
+        semantic_score * weights["semantic"] +
+        skill_score * weights["skills"] +
+        experience_score * weights["experience"] +
+        education_score * weights["education"] +
+        recency_score * weights["recency"]
     )
 
     return {

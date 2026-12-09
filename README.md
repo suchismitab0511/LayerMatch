@@ -18,6 +18,7 @@
 [How RAG Works](#-how-rag-works-in-layermatch) •
 [Scoring](#-scoring-model) •
 [Getting Started](#-getting-started) •
+[Web UI](#-web-ui-streamlit) •
 [Output](#-output) •
 [Future Scope](#-future-scope)
 
@@ -50,6 +51,7 @@ Recruiters read hundreds of resumes for every role. Keyword filters miss strong 
 | 💾 | **Incremental index cache** | Only new or edited resumes are re-embedded on later runs |
 | 📁 | **PDF & DOCX support** | Parses common resume formats |
 | 📤 | **JSON + CSV export** | Includes score breakdowns and per-requirement evidence |
+| 🖥 | **Streamlit web UI** | Upload resumes, view ranked results and evidence, adjust weights live |
 
 ---
 
@@ -172,7 +174,9 @@ All weights can be changed in `config.py`.
 
 ```
 LayerMatch/
-├── main.py                     # Pipeline orchestrator (7 stages)
+├── app.py                      # Streamlit web UI
+├── main.py                     # Command-line entry point
+├── pipeline.py                 # Shared RAG ranking pipeline (used by CLI + UI)
 ├── config.py                   # Model, weights, paths, RAG settings
 ├── requirements.txt
 │
@@ -234,6 +238,14 @@ Get a free key at [console.groq.com](https://console.groq.com).
 
 ### 4. Run
 
+**Web UI (recommended)**
+
+```bash
+streamlit run app.py
+```
+
+**Command line**
+
 ```bash
 python main.py
 ```
@@ -242,15 +254,36 @@ python main.py
 ============================================================
    LAYERMATCH — AI Candidate Ranking Engine (RAG)
 ============================================================
-[1/7] Reading job description...
-[2/7] Parsing resumes...
-[3/7] Building / loading resume vector index...
-[4/7] Retrieving shortlist (top 50)...
-[5/7] Extracting candidate profiles + scoring shortlist...
-[6/7] Ranking candidates...
-[7/7] Generating grounded explanations...
+Parsing resumes...
+[1/6] Extracting job description structure...
+[2/6] Indexing 12 resume(s)...
+[3/6] Retrieving top 50 candidates...
+[4/6] Extracting + scoring ...
+[5/6] Ranking candidates...
+[6/6] Explaining ...
 Saving results...
 ```
+
+---
+
+## 🖥 Web UI (Streamlit)
+
+```bash
+streamlit run app.py
+```
+
+Opens at `http://localhost:8501`.
+
+| Area | What you can do |
+|---|---|
+| **Inputs** | Paste or edit the JD; upload PDF/DOCX resumes, or include the ones in `data/resumes/` |
+| **Sidebar** | Enter a Groq key if `.env` doesn't have one; set the shortlist size (top-K); turn LLM explanations on or off; tune scoring weights |
+| **📊 Ranking** | Bar chart of final scores with hover tooltips, plus a table with per-signal progress bars |
+| **🔍 Candidate details** | Score breakdown, recruiter summary, ✅/❌ required-skill checklist, and **retrieved resume evidence** for each requirement (strong / partial / weak) |
+| **📄 Parsed JD** | The structured requirements the LLM extracted |
+| **⬇️ Export** | Download the results as JSON or CSV |
+
+> 💡 Changing the weight sliders **re-ranks instantly without new API calls**, because component scores are stored after each run.
 
 ---
 
@@ -329,7 +362,8 @@ Results are saved to `output/` with a timestamp.
 - [ ] **Pytest suite**: offline unit tests with mocked LLM calls
 
 ### Mid term
-- [ ] **Web UI**: upload a JD and resumes, view ranked cards with highlighted evidence (Streamlit / React)
+- [x] **Web UI**: Streamlit app with uploads, evidence view and live re-weighting
+- [ ] **Hosted demo**: deploy the Streamlit app (Streamlit Community Cloud / Hugging Face Spaces)
 - [ ] **REST API**: FastAPI service for ATS integrations
 - [ ] **Scalable indexing**: FAISS HNSW/IVF indexes for pools of 100k+ candidates
 - [ ] **Hybrid search**: combine BM25 keyword search with dense vectors

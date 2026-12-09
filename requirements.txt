@@ -9,3 +9,5 @@ faiss-cpu
 pdfplumber
 pymupdf
 groq
+streamlit>=1.50
+altair
